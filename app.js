@@ -48,7 +48,7 @@ async function fetchQuarterlyEps(code){
   const json=await fetchJson(url);
   return (json.data||[]).filter(x=>x.type==='EPS'&&number(x.value)!=null).map(x=>({date:x.date,eps:number(x.value)})).sort((a,b)=>a.date.localeCompare(b.date)).slice(-12);
 }
-function quarterLabel(date){const d=new Date(date),quarter=Math.floor(d.getUTCMonth()/3)+1;return d.getUTCFullYear()+' Q'+quarter}
+function quarterLabel(date){const d=new Date(date),quarter=Math.floor(d.getUTCMonth()/3)+1;return (d.getUTCFullYear()-1911)+'Q'+quarter}
 
 async function fetchHistory(code){
   const dates=monthsBack(YEARS*12+1), chunks=[];
@@ -110,7 +110,8 @@ function drawChart(){
   if(series.length){
     const ticks=[];let lastQuarter='';
     series.forEach((item,i)=>{const d=new Date(item.date),key=d.getFullYear()+'-'+Math.floor(d.getMonth()/3);if(key!==lastQuarter){ticks.push(i);lastQuarter=key}});
-    ticks.forEach(i=>{const xx=x(i),label=series[i].date.slice(0,7);c.strokeStyle='#d9d5cb';c.lineWidth=.7;c.beginPath();c.moveTo(xx,p.t);c.lineTo(xx,H-p.b);c.stroke();c.save();c.translate(xx-2,H-p.b+13);c.rotate(-Math.PI/4);c.fillStyle='#71807c';c.fillText(label,0,0);c.restore()});
+    ticks.forEach(i=>{const xx=x(i);c.strokeStyle='#d9d5cb';c.lineWidth=.7;c.beginPath();c.moveTo(xx,p.t);c.lineTo(xx,H-p.b);c.stroke()});
+    $('chart-axis').innerHTML=ticks.map(i=>{const left=(i/Math.max(1,series.length-1))*100;return '<span style="left:'+left+'%">'+series[i].date.slice(0,7)+'</span>'}).join('');
   }
 }
 function renderEpsHistory(){

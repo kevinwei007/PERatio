@@ -52,7 +52,7 @@
           <div><p class="eyebrow">VALUATION RIVER</p><h2 id="company-title">本益比河流圖</h2></div>
           <div class="legend"><span><i class="price-dot"></i>實際股價</span><span><i class="river-line"></i>估值線</span></div>
         </div>
-        <div class="chart-wrap"><canvas id="river-chart" aria-label="股票價格與六級本益比估值線圖"></canvas></div>
+        <div class="chart-wrap"><canvas id="river-chart" aria-label="股票價格與六級本益比估值線圖"></canvas><div id="chart-axis" class="chart-axis" aria-hidden="true"></div></div>
       </section>
 
       <section class="panel">
@@ -66,7 +66,7 @@
       </section>
 
       <section class="panel">
-        <div class="panel-heading"><div><p class="eyebrow">EPS HISTORY</p><h2>近三年單季 EPS</h2></div><p class="formula">基本每股盈餘；用來觀察獲利成長</p></div>
+        <div class="panel-heading"><div><p class="eyebrow">EPS HISTORY</p><h2>近三年單季 EPS（12 季）</h2></div><p class="formula">基本每股盈餘；用來觀察獲利成長</p></div>
         <div class="table-wrap"><table><thead><tr><th>財報季度</th><th>單季 EPS</th><th>季增率</th><th>年增率</th></tr></thead><tbody id="eps-history-body"></tbody></table></div>
         <p class="table-note">單季 EPS 取自公開財報，由 FinMind 結構化整理；EPS 反映獲利而非營收。</p>
       </section>
