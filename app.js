@@ -42,6 +42,14 @@ async function fetchPriceMonth(code,date){
   const fields=json.fields||[], di=fields.findIndex(f=>f.includes('日期')), ci=fields.findIndex(f=>f.includes('收盤價'));
   return (json.data||[]).map(row=>({date:rocDate(row[di]),price:number(row[ci])})).filter(x=>x.date&&x.price);
 }
+async function fetchQuarterlyEps(code){
+  const startYear=new Date().getFullYear()-3;
+  const url='https://api.finmindtrade.com/api/v4/data?dataset=TaiwanStockFinancialStatements&data_id='+encodeURIComponent(code)+'&start_date='+startYear+'-01-01';
+  const json=await fetchJson(url);
+  return (json.data||[]).filter(x=>x.type==='EPS'&&number(x.value)!=null).map(x=>({date:x.date,eps:number(x.value)})).sort((a,b)=>a.date.localeCompare(b.date)).slice(-12);
+}
+function quarterLabel(date){const d=new Date(date),quarter=Math.floor(d.getUTCMonth()/3)+1;return d.getUTCFullYear()+' Q'+quarter}
+
 async function fetchHistory(code){
   const dates=monthsBack(YEARS*12+1), chunks=[];
   for(let i=0;i<dates.length;i+=4){
@@ -70,11 +78,6 @@ function compute(history){
   const pes=valid.map(x=>x.pe), low=Math.min(...pes), high=Math.max(...pes), step=(high-low)/5;
   return {history:valid,low,high,multiples:Array.from({length:6},(_,i)=>low+step*i)};
 }
-function deriveEpsHistory(history){
-  const periods=new Map();
-  history.filter(x=>x.price&&x.pe&&x.fiscalPeriod).forEach(x=>{periods.set(x.fiscalPeriod,{period:x.fiscalPeriod,effectiveDate:x.date,eps:x.price/x.pe})});
-  return [...periods.values()].sort((a,b)=>a.effectiveDate.localeCompare(b.effectiveDate));
-}
 function inferReference(history){
   const latest=history.at(-1); return {latest,eps:null,price:null};
 }
@@ -96,7 +99,7 @@ function renderTable(){
 }
 function drawChart(){
   const canvas=$('river-chart'), rect=canvas.getBoundingClientRect(), dpr=devicePixelRatio||1;canvas.width=rect.width*dpr;canvas.height=rect.height*dpr;
-  const c=canvas.getContext('2d');c.scale(dpr,dpr);const W=rect.width,H=rect.height,p={l:55,r:18,t:18,b:38};
+  const c=canvas.getContext('2d');c.scale(dpr,dpr);const W=rect.width,H=rect.height,p={l:55,r:18,t:18,b:58};
   const vals=prices(), series=model.history.filter(x=>x.price).map(x=>({date:x.date,price:x.price}));
   const all=[...series.map(x=>x.price),...vals],min=Math.max(0,Math.min(...all)*.85),max=Math.max(...all)*1.1;
   const x=i=>p.l+i/(Math.max(1,series.length-1))*(W-p.l-p.r), y=v=>p.t+(max-v)/(max-min)*(H-p.t-p.b);
@@ -104,12 +107,18 @@ function drawChart(){
   for(let i=0;i<=4;i++){const v=min+(max-min)*i/4,yy=y(v);c.beginPath();c.moveTo(p.l,yy);c.lineTo(W-p.r,yy);c.stroke();c.fillText(fmt(v,0),4,yy+4)}
   vals.forEach((v,i)=>{c.strokeStyle=TIERS[i].color;c.globalAlpha=.68;c.setLineDash([5,5]);c.beginPath();c.moveTo(p.l,y(v));c.lineTo(W-p.r,y(v));c.stroke();c.setLineDash([]);c.fillStyle=TIERS[i].color;c.fillText(TIERS[i].name.replace(/價|（.*）/g,''),W-p.r-42,y(v)-5)});c.globalAlpha=1;
   c.strokeStyle='#172b28';c.lineWidth=2.3;c.beginPath();series.forEach((d,i)=>i?c.lineTo(x(i),y(d.price)):c.moveTo(x(i),y(d.price)));c.stroke();
-  if(series.length){c.fillStyle='#71807c';c.fillText(series[0].date.slice(0,7),p.l,H-10);const end=series.at(-1).date.slice(0,7);c.fillText(end,W-p.r-46,H-10)}
+  if(series.length){
+    const ticks=[];let lastQuarter='';
+    series.forEach((item,i)=>{const d=new Date(item.date),key=d.getFullYear()+'-'+Math.floor(d.getMonth()/3);if(key!==lastQuarter){ticks.push(i);lastQuarter=key}});
+    ticks.forEach(i=>{const xx=x(i),label=series[i].date.slice(0,7);c.strokeStyle='#d9d5cb';c.lineWidth=.7;c.beginPath();c.moveTo(xx,p.t);c.lineTo(xx,H-p.b);c.stroke();c.save();c.translate(xx-2,H-p.b+13);c.rotate(-Math.PI/4);c.fillStyle='#71807c';c.fillText(label,0,0);c.restore()});
+  }
 }
 function renderEpsHistory(){
   $('eps-history-body').innerHTML=model.epsHistory.map((x,i,all)=>{
-    const previous=i?all[i-1].eps:null, growth=previous?((x.eps/previous)-1)*100:null;
-    return `<tr><td>${x.period}</td><td>${x.effectiveDate}</td><td><strong>${fmt(x.eps)} 元</strong></td><td>${growth==null?'—':`${growth>=0?'+':''}${fmt(growth,1)}%`}</td></tr>`;
+    const previous=i?all[i-1].eps:null, yearAgo=i>=4?all[i-4].eps:null;
+    const qoq=previous?((x.eps/previous)-1)*100:null, yoy=yearAgo?((x.eps/yearAgo)-1)*100:null;
+    const change=value=>value==null?'—':(value>=0?'+':'')+fmt(value,1)+'%';
+    return '<tr><td>'+quarterLabel(x.date)+'</td><td><strong>'+fmt(x.eps)+' 元</strong></td><td>'+change(qoq)+'</td><td>'+change(yoy)+'</td></tr>';
   }).reverse().join('');
 }
 function render(){
@@ -124,9 +133,10 @@ async function analyze(){
   const code=$('stock-code').value.trim();if(!/^\d{4,6}$/.test(code)){showError('請輸入 4 至 6 位數字股票代碼。');return}
   const button=$('analyze-button');button.disabled=true;$('status').classList.remove('error');
   try{
-    const calc=compute(await fetchHistory(code));const latestPeRow=calc.history.filter(x=>x.price).at(-1);
+    const [history,epsHistory]=await Promise.all([fetchHistory(code),fetchQuarterlyEps(code)]);
+    const calc=compute(history);const latestPeRow=calc.history.filter(x=>x.price).at(-1);
     if(!latestPeRow)throw new Error('找不到可與本益比配對的收盤價');const eps=latestPeRow.price/latestPeRow.pe;
-    model={code,...calc,latestPe:latestPeRow.pe,latestPrice:latestPeRow.price,latestDate:latestPeRow.date,referenceEps:eps,epsHistory:deriveEpsHistory(calc.history)};
+    model={code,...calc,latestPe:latestPeRow.pe,latestPrice:latestPeRow.price,latestDate:latestPeRow.date,referenceEps:eps,epsHistory};
     $('custom-eps').value='';render();$('status').textContent='分析完成；資料截至 '+latestPeRow.date+'。';
   }catch(error){showError(`無法完成分析：${error.message}。可能是代碼非上市股票、公開介面暫時忙碌或瀏覽器限制跨網域存取。`)}finally{button.disabled=false}
 }
