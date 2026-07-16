@@ -1,0 +1,89 @@
+const API = 'https://www.twse.com.tw/rwd/zh/afterTrading/BWIBBU';
+const YEARS = 3;
+const TIERS = [
+  {name:'特價',color:'#27766b'}, {name:'便宜價',color:'#4f9682'},
+  {name:'合理價（下緣）',color:'#9aaa72'}, {name:'合理價（上緣）',color:'#d5a64a'},
+  {name:'昂貴價',color:'#e17b43'}, {name:'瘋狂價',color:'#bd493e'}
+];
+const $ = id => document.getElementById(id);
+let model = null;
+
+function ymd(date){return `${date.getFullYear()}${String(date.getMonth()+1).padStart(2,'0')}01`}
+function monthsBack(count){const now=new Date();return Array.from({length:count},(_,i)=>new Date(now.getFullYear(),now.getMonth()-i,1))}
+function number(value){const n=Number(String(value??'').replace(/,/g,''));return Number.isFinite(n)?n:null}
+function rocDate(value){const p=String(value).split('/').map(Number);return p.length===3?`${p[0]+1911}-${String(p[1]).padStart(2,'0')}-${String(p[2]).padStart(2,'0')}`:value}
+
+async function fetchMonth(code,date){
+  const url=`${API}?date=${ymd(date)}&stockNo=${encodeURIComponent(code)}&response=json`;
+  const response=await fetch(url); if(!response.ok) throw new Error(`證交所回應 ${response.status}`);
+  const json=await response.json(); if(json.stat && json.stat!=='OK') return [];
+  const fields=json.fields||[]; const idx=(words)=>fields.findIndex(f=>words.some(w=>f.includes(w)));
+  const di=idx(['日期']), yi=idx(['殖利率']), pi=idx(['本益比']), bi=idx(['股價淨值比']);
+  return (json.data||[]).map(row=>({date:rocDate(row[di]),yield:number(row[yi]),pe:number(row[pi]),pb:number(row[bi])})).filter(x=>x.date&&x.pe&&x.pe>0);
+}
+async function fetchHistory(code){
+  const dates=monthsBack(YEARS*12+1), chunks=[];
+  for(let i=0;i<dates.length;i+=6){
+    $('status').textContent=`正在取得歷史本益比… ${Math.min(i+6,dates.length)}/${dates.length} 個月`;
+    chunks.push(...(await Promise.all(dates.slice(i,i+6).map(d=>fetchMonth(code,d)))).flat());
+  }
+  const unique=new Map(chunks.map(x=>[x.date,x])); return [...unique.values()].sort((a,b)=>a.date.localeCompare(b.date));
+}
+function compute(history){
+  const valid=history.filter(x=>x.pe>0); if(!valid.length) throw new Error('找不到有效本益比資料');
+  const pes=valid.map(x=>x.pe), low=Math.min(...pes), high=Math.max(...pes), step=(high-low)/5;
+  return {history:valid,low,high,multiples:Array.from({length:6},(_,i)=>low+step*i)};
+}
+function inferReference(history){
+  const latest=history.at(-1); return {latest,eps:null,price:null};
+}
+async function fetchLatestPrice(code, date){
+  const d=new Date(date); const url=`https://www.twse.com.tw/rwd/zh/afterTrading/STOCK_DAY?date=${ymd(d)}&stockNo=${encodeURIComponent(code)}&response=json`;
+  const res=await fetch(url); const json=await res.json(); const fields=json.fields||[];
+  const di=fields.findIndex(f=>f.includes('日期')), ci=fields.findIndex(f=>f.includes('收盤價'));
+  const rows=(json.data||[]).map(r=>({date:rocDate(r[di]),price:number(r[ci])})).filter(x=>x.price);
+  return rows.at(-1)||null;
+}
+function fmt(n,d=2){return n==null?'—':n.toLocaleString('zh-TW',{minimumFractionDigits:d,maximumFractionDigits:d})}
+function prices(){const eps=number($('custom-eps').value)||model.referenceEps;return model.multiples.map(pe=>pe*eps)}
+function valuationText(pe,m){if(pe<=m[1])return '位於便宜區間';if(pe<=m[3])return '位於合理區間';if(pe<=m[4])return '位於偏高區間';return '位於歷史高檔區間'}
+
+function renderTable(){
+  const vals=prices(), current=model.latestPrice;
+  $('valuation-table').innerHTML=TIERS.map((t,i)=>{const gap=(vals[i]/current-1)*100;return `<tr><td><span class="tier"><i style="background:${t.color}"></i>${t.name}</span></td><td>${fmt(model.multiples[i])} 倍</td><td><strong>${fmt(vals[i],1)} 元</strong></td><td class="${gap>=0?'up':'down'}">${gap>=0?'+':''}${fmt(gap,1)}%</td></tr>`}).join('');
+  const eps=number($('custom-eps').value)||model.referenceEps;$('formula-note').textContent=`價格 = ${fmt(eps)} EPS × 本益比`;
+}
+function drawChart(){
+  const canvas=$('river-chart'), rect=canvas.getBoundingClientRect(), dpr=devicePixelRatio||1;canvas.width=rect.width*dpr;canvas.height=rect.height*dpr;
+  const c=canvas.getContext('2d');c.scale(dpr,dpr);const W=rect.width,H=rect.height,p={l:55,r:18,t:18,b:38};
+  const vals=prices(), series=model.history.map(x=>({date:x.date,price:x.pe*model.referenceEps}));
+  const all=[...series.map(x=>x.price),...vals],min=Math.max(0,Math.min(...all)*.85),max=Math.max(...all)*1.1;
+  const x=i=>p.l+i/(Math.max(1,series.length-1))*(W-p.l-p.r), y=v=>p.t+(max-v)/(max-min)*(H-p.t-p.b);
+  c.font='11px sans-serif';c.fillStyle='#71807c';c.strokeStyle='#e2ded4';c.lineWidth=1;
+  for(let i=0;i<=4;i++){const v=min+(max-min)*i/4,yy=y(v);c.beginPath();c.moveTo(p.l,yy);c.lineTo(W-p.r,yy);c.stroke();c.fillText(fmt(v,0),4,yy+4)}
+  vals.forEach((v,i)=>{c.strokeStyle=TIERS[i].color;c.globalAlpha=.68;c.setLineDash([5,5]);c.beginPath();c.moveTo(p.l,y(v));c.lineTo(W-p.r,y(v));c.stroke();c.setLineDash([]);c.fillStyle=TIERS[i].color;c.fillText(TIERS[i].name.replace(/價|（.*）/g,''),W-p.r-42,y(v)-5)});c.globalAlpha=1;
+  c.strokeStyle='#172b28';c.lineWidth=2.3;c.beginPath();series.forEach((d,i)=>i?c.lineTo(x(i),y(d.price)):c.moveTo(x(i),y(d.price)));c.stroke();
+  if(series.length){c.fillStyle='#71807c';c.fillText(series[0].date.slice(0,7),p.l,H-10);const end=series.at(-1).date.slice(0,7);c.fillText(end,W-p.r-46,H-10)}
+}
+function render(){
+  $('results').hidden=false;$('latest-price').textContent=`${fmt(model.latestPrice,1)} 元`;$('latest-date').textContent=model.latestDate;
+  $('reference-eps').textContent=`${fmt(model.referenceEps)} 元`;$('latest-pe').textContent=`${fmt(model.latestPe)} 倍`;
+  $('valuation-position').textContent=valuationText(model.latestPe,model.multiples);$('sample-count').textContent=`${model.history.length} 日`;
+  $('company-title').textContent=`${model.code} 本益比河流圖`;
+  $('method-copy').textContent=`採用 ${model.history[0].date} 至 ${model.history.at(-1).date} 的有效本益比資料；最低 ${fmt(model.low)} 倍、最高 ${fmt(model.high)} 倍，兩者差距五等分。近四季 EPS 由最新收盤價 ÷ 證交所參考本益比回推。`;
+  renderTable();drawChart();
+}
+async function analyze(){
+  const code=$('stock-code').value.trim();if(!/^\d{4,6}$/.test(code)){showError('請輸入 4 至 6 位數字股票代碼。');return}
+  const button=$('analyze-button');button.disabled=true;$('status').classList.remove('error');
+  try{
+    const calc=compute(await fetchHistory(code));const latestPeRow=calc.history.at(-1);const quote=await fetchLatestPrice(code,latestPeRow.date);
+    if(!quote)throw new Error('找不到最新收盤價');const eps=quote.price/latestPeRow.pe;
+    model={code,...calc,latestPe:latestPeRow.pe,latestPrice:quote.price,latestDate:quote.date,referenceEps:eps};
+    $('custom-eps').value='';render();$('status').textContent=`分析完成；資料截至 ${quote.date}。`;
+  }catch(error){showError(`無法完成分析：${error.message}。可能是代碼非上市股票、公開介面暫時忙碌或瀏覽器限制跨網域存取。`)}finally{button.disabled=false}
+}
+function showError(message){$('status').textContent=message;$('status').classList.add('error')}
+$('analyze-button').addEventListener('click',analyze);$('stock-code').addEventListener('keydown',e=>{if(e.key==='Enter')analyze()});
+$('custom-eps').addEventListener('input',()=>{if(model){renderTable();drawChart()}});$('reset-eps').addEventListener('click',()=>{if(model){$('custom-eps').value='';renderTable();drawChart()}});
+addEventListener('resize',()=>{if(model)drawChart()});

@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="使用證交所公開資料製作的台股本益比河流圖與六級估值分析工具。">
+  <title>本益比估值河流圖</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <main class="shell">
+    <header class="hero">
+      <div>
+        <p class="eyebrow">PERATIO · 台股估值工具</p>
+        <h1>用歷史本益比，畫出價格的河流</h1>
+        <p class="lead">輸入上市股票代碼，利用證交所公開資料估算特價、便宜、合理、昂貴與瘋狂價。</p>
+      </div>
+      <div class="hero-badge"><span>方法</span><strong>近 3 年<br>高低五等分</strong></div>
+    </header>
+
+    <section class="search-card" aria-labelledby="search-title">
+      <div>
+        <label id="search-title" for="stock-code">股票代碼</label>
+        <div class="search-row">
+          <input id="stock-code" inputmode="numeric" maxlength="6" value="2317" aria-describedby="search-help">
+          <button id="analyze-button" type="button">開始分析</button>
+        </div>
+        <p id="search-help" class="hint">第一版支援證交所上市普通股，例如：2317 鴻海、2330 台積電。</p>
+      </div>
+      <div class="eps-control">
+        <label for="custom-eps">估值 EPS</label>
+        <div class="eps-input">
+          <input id="custom-eps" type="number" min="0.01" step="0.01" placeholder="自動推算">
+          <span>元</span>
+        </div>
+        <button id="reset-eps" class="text-button" type="button">改回近四季 EPS</button>
+      </div>
+    </section>
+
+    <div id="status" class="status" role="status" aria-live="polite">準備就緒，按「開始分析」取得公開資料。</div>
+
+    <section id="results" class="results" hidden>
+      <div class="summary-grid">
+        <article class="metric primary"><span>最新收盤價</span><strong id="latest-price">—</strong><small id="latest-date">—</small></article>
+        <article class="metric"><span>近四季 EPS</span><strong id="reference-eps">—</strong><small>由證交所參考本益比回推</small></article>
+        <article class="metric"><span>目前本益比</span><strong id="latest-pe">—</strong><small id="valuation-position">—</small></article>
+        <article class="metric"><span>歷史樣本</span><strong id="sample-count">—</strong><small>近 3 年有效交易日</small></article>
+      </div>
+
+      <section class="panel chart-panel">
+        <div class="panel-heading">
+          <div><p class="eyebrow">VALUATION RIVER</p><h2 id="company-title">本益比河流圖</h2></div>
+          <div class="legend"><span><i class="price-dot"></i>實際股價</span><span><i class="river-line"></i>估值線</span></div>
+        </div>
+        <div class="chart-wrap"><canvas id="river-chart" aria-label="股票價格與六級本益比估值線圖"></canvas></div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-heading"><div><p class="eyebrow">PRICE MAP</p><h2>六級價格表</h2></div><p id="formula-note" class="formula"></p></div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>估值級別</th><th>本益比</th><th>對應價格</th><th>與現價差距</th></tr></thead>
+            <tbody id="valuation-table"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="method-grid">
+        <article class="panel compact"><p class="eyebrow">METHOD</p><h2>這次怎麼算？</h2><p id="method-copy"></p></article>
+        <article class="panel compact warning"><p class="eyebrow">REMINDER</p><h2>讀圖提醒</h2><p>「便宜」與「昂貴」代表相對於所選歷史期間的市場定價位置，不等於股票的絕對內在價值，也不構成投資建議。</p></article>
+      </section>
+    </section>
+
+    <footer>資料來源：臺灣證券交易所公開資訊｜資料可能因公告、除權息或介面更新而調整</footer>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>
