@@ -8,6 +8,22 @@ const TIERS = [
 const $ = id => document.getElementById(id);
 let model = null;
 
+const pause = ms => new Promise(resolve=>setTimeout(resolve,ms));
+async function fetchJson(url, attempts=3){
+  let lastError;
+  for(let attempt=1;attempt<=attempts;attempt++){
+    try{
+      const response=await fetch(url,{cache:'no-store'});
+      if(!response.ok) throw new Error('HTTP '+response.status);
+      return await response.json();
+    }catch(error){
+      lastError=error;
+      if(attempt<attempts) await pause(500*attempt);
+    }
+  }
+  throw lastError;
+}
+
 function ymd(date){return `${date.getFullYear()}${String(date.getMonth()+1).padStart(2,'0')}01`}
 function monthsBack(count){const now=new Date();return Array.from({length:count},(_,i)=>new Date(now.getFullYear(),now.getMonth()-i,1))}
 function number(value){const n=Number(String(value??'').replace(/,/g,''));return Number.isFinite(n)?n:null}
@@ -15,31 +31,39 @@ function rocDate(value){const parts=String(value).match(/\d+/g)?.map(Number)||[]
 
 async function fetchMonth(code,date){
   const url=`${API}?date=${ymd(date)}&stockNo=${encodeURIComponent(code)}&response=json`;
-  const response=await fetch(url); if(!response.ok) throw new Error(`證交所回應 ${response.status}`);
-  const json=await response.json(); if(json.stat && json.stat!=='OK') return [];
+  const json=await fetchJson(url); if(json.stat && json.stat!=='OK') return [];
   const fields=json.fields||[]; const idx=(words)=>fields.findIndex(f=>words.some(w=>f.includes(w)));
   const di=idx(['日期']), yi=idx(['殖利率']), pi=idx(['本益比']), bi=idx(['股價淨值比']), fi=idx(['財報年/季']);
   return (json.data||[]).map(row=>({date:rocDate(row[di]),yield:number(row[yi]),pe:number(row[pi]),pb:number(row[bi]),fiscalPeriod:fi>=0?row[fi]:''})).filter(x=>x.date&&x.pe&&x.pe>0);
 }
 async function fetchPriceMonth(code,date){
   const url=`https://www.twse.com.tw/rwd/zh/afterTrading/STOCK_DAY?date=${ymd(date)}&stockNo=${encodeURIComponent(code)}&response=json`;
-  const response=await fetch(url); if(!response.ok) return [];
-  const json=await response.json(); if(json.stat && json.stat!=='OK') return [];
+  const json=await fetchJson(url); if(json.stat && json.stat!=='OK') return [];
   const fields=json.fields||[], di=fields.findIndex(f=>f.includes('日期')), ci=fields.findIndex(f=>f.includes('收盤價'));
   return (json.data||[]).map(row=>({date:rocDate(row[di]),price:number(row[ci])})).filter(x=>x.date&&x.price);
 }
 async function fetchHistory(code){
   const dates=monthsBack(YEARS*12+1), chunks=[];
-  for(let i=0;i<dates.length;i+=6){
-    $('status').textContent=`正在取得歷史本益比… ${Math.min(i+6,dates.length)}/${dates.length} 個月`;
-    const pairs=await Promise.all(dates.slice(i,i+6).map(async d=>{
-      const [pes,quotes]=await Promise.all([fetchMonth(code,d),fetchPriceMonth(code,d)]);
-      const priceByDate=new Map(quotes.map(x=>[x.date,x.price]));
-      return pes.map(x=>({...x,price:priceByDate.get(x.date)||null}));
-    }));
-    chunks.push(...pairs.flat());
+  for(let i=0;i<dates.length;i+=4){
+    $('status').textContent='正在取得歷史本益比… '+Math.min(i+4,dates.length)+'/'+dates.length+' 個月';
+    const settled=await Promise.allSettled(dates.slice(i,i+4).map(d=>fetchMonth(code,d)));
+    settled.forEach(result=>{if(result.status==='fulfilled') chunks.push(...result.value)});
+    if(i+4<dates.length) await pause(180);
   }
-  const unique=new Map(chunks.map(x=>[x.date,x])); return [...unique.values()].sort((a,b)=>a.date.localeCompare(b.date));
+  const base=[...new Map(chunks.map(x=>[x.date,x])).values()].sort((a,b)=>a.date.localeCompare(b.date));
+  if(!base.length) return [];
+  const periodLast=new Map();
+  base.filter(x=>x.fiscalPeriod).forEach(x=>periodLast.set(x.fiscalPeriod,x.date));
+  const monthDates=[...new Set([...periodLast.values()].map(x=>new Date(x)))];
+  const quotes=[];
+  for(let i=0;i<monthDates.length;i++){
+    $('status').textContent='正在整理 EPS 歷史… '+(i+1)+'/'+monthDates.length+' 個財報期';
+    quotes.push(...await fetchPriceMonth(code,monthDates[i]).catch(()=>[]));
+    if(i+1<monthDates.length) await pause(250);
+  }
+  const priceByDate=new Map(quotes.map(x=>[x.date,x.price])), periodEps=new Map();
+  base.forEach(x=>{const price=priceByDate.get(x.date);if(price&&x.fiscalPeriod)periodEps.set(x.fiscalPeriod,price/x.pe)});
+  return base.map(x=>({...x,price:periodEps.has(x.fiscalPeriod)?x.pe*periodEps.get(x.fiscalPeriod):null}));
 }
 function compute(history){
   const valid=history.filter(x=>x.pe>0); if(!valid.length) throw new Error('找不到有效本益比資料');
@@ -100,10 +124,10 @@ async function analyze(){
   const code=$('stock-code').value.trim();if(!/^\d{4,6}$/.test(code)){showError('請輸入 4 至 6 位數字股票代碼。');return}
   const button=$('analyze-button');button.disabled=true;$('status').classList.remove('error');
   try{
-    const calc=compute(await fetchHistory(code));const latestPeRow=calc.history.at(-1);const quote=await fetchLatestPrice(code,latestPeRow.date);
-    if(!quote)throw new Error('找不到最新收盤價');const eps=quote.price/latestPeRow.pe;
-    model={code,...calc,latestPe:latestPeRow.pe,latestPrice:quote.price,latestDate:quote.date,referenceEps:eps,epsHistory:deriveEpsHistory(calc.history)};
-    $('custom-eps').value='';render();$('status').textContent=`分析完成；資料截至 ${quote.date}。`;
+    const calc=compute(await fetchHistory(code));const latestPeRow=calc.history.filter(x=>x.price).at(-1);
+    if(!latestPeRow)throw new Error('找不到可與本益比配對的收盤價');const eps=latestPeRow.price/latestPeRow.pe;
+    model={code,...calc,latestPe:latestPeRow.pe,latestPrice:latestPeRow.price,latestDate:latestPeRow.date,referenceEps:eps,epsHistory:deriveEpsHistory(calc.history)};
+    $('custom-eps').value='';render();$('status').textContent='分析完成；資料截至 '+latestPeRow.date+'。';
   }catch(error){showError(`無法完成分析：${error.message}。可能是代碼非上市股票、公開介面暫時忙碌或瀏覽器限制跨網域存取。`)}finally{button.disabled=false}
 }
 function showError(message){$('status').textContent=message;$('status').classList.add('error')}
