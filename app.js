@@ -50,9 +50,20 @@ async function fetchQuarterlyEps(code){
 }
 function quarterLabel(date){const d=new Date(date),quarter=Math.floor(d.getUTCMonth()/3)+1;return (d.getUTCFullYear()-1911)+'Q'+quarter}
 
+async function fetchFinMindHistory(code){
+  const start=new Date();start.setFullYear(start.getFullYear()-YEARS);
+  const startDate=start.toISOString().slice(0,10),base='https://api.finmindtrade.com/api/v4/data?data_id='+encodeURIComponent(code)+'&start_date='+startDate+'&dataset=';
+  $('status').textContent='正在取得上櫃股票歷史資料…';
+  const [perJson,priceJson]=await Promise.all([fetchJson(base+'TaiwanStockPER'),fetchJson(base+'TaiwanStockPrice')]);
+  const priceByDate=new Map((priceJson.data||[]).map(x=>[x.date,number(x.close)]));
+  return (perJson.data||[]).map(x=>({date:x.date,pe:number(x.PER),pb:number(x.PBR),yield:number(x.dividend_yield),price:priceByDate.get(x.date)||null,fiscalPeriod:''})).filter(x=>x.date&&x.pe&&x.pe>0&&x.price).sort((a,b)=>a.date.localeCompare(b.date));
+}
 async function fetchHistory(code){
   const dates=monthsBack(YEARS*12+1), chunks=[];
-  for(let i=0;i<dates.length;i+=4){
+  const probe=await fetchMonth(code,dates[0]).catch(()=>[]);
+  if(!probe.length) return fetchFinMindHistory(code);
+  chunks.push(...probe);
+  for(let i=1;i<dates.length;i+=4){
     $('status').textContent='正在取得歷史本益比… '+Math.min(i+4,dates.length)+'/'+dates.length+' 個月';
     const settled=await Promise.allSettled(dates.slice(i,i+4).map(d=>fetchMonth(code,d)));
     settled.forEach(result=>{if(result.status==='fulfilled') chunks.push(...result.value)});
