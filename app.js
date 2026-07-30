@@ -87,7 +87,8 @@ async function fetchHistory(code){
 function compute(history){
   const valid=history.filter(x=>x.pe>0); if(!valid.length) throw new Error('找不到有效本益比資料');
   const pes=valid.map(x=>x.pe), low=Math.min(...pes), high=Math.max(...pes), step=(high-low)/5;
-  return {history:valid,low,high,multiples:Array.from({length:6},(_,i)=>low+step*i)};
+  const lowRow=valid.find(x=>x.pe===low),highRow=valid.find(x=>x.pe===high);
+  return {history:valid,low,high,lowDate:lowRow?.date,highDate:highRow?.date,multiples:Array.from({length:6},(_,i)=>low+step*i)};
 }
 function inferReference(history){
   const latest=history.at(-1); return {latest,eps:null,price:null};
@@ -108,7 +109,7 @@ function renderTable(){
   $('valuation-table').innerHTML=TIERS.map((t,i)=>{const gap=(vals[i]/current-1)*100;return `<tr><td><span class="tier"><i style="background:${t.color}"></i>${t.name}</span></td><td>${fmt(model.multiples[i])} 倍</td><td><strong>${fmt(vals[i],1)} 元</strong></td><td class="${gap>=0?'up':'down'}">${gap>=0?'+':''}${fmt(gap,1)}%</td></tr>`}).join('');
   const eps=number($('custom-eps').value)||model.referenceEps;$('formula-note').textContent=`價格 = ${fmt(eps)} EPS × 本益比`;
 }
-function drawChart(){
+function drawChart(hoverIndex=null){
   const canvas=$('river-chart'), rect=canvas.getBoundingClientRect(), dpr=devicePixelRatio||1;canvas.width=rect.width*dpr;canvas.height=rect.height*dpr;
   const c=canvas.getContext('2d');c.scale(dpr,dpr);const W=rect.width,H=rect.height,p={l:55,r:18,t:18,b:58};
   const vals=prices(), series=model.history.filter(x=>x.price).map(x=>({date:x.date,price:x.price}));
@@ -124,6 +125,28 @@ function drawChart(){
     ticks.forEach(i=>{const xx=x(i);c.strokeStyle='#d9d5cb';c.lineWidth=.7;c.beginPath();c.moveTo(xx,p.t);c.lineTo(xx,H-p.b);c.stroke()});
     $('chart-axis').innerHTML=ticks.map(i=>{const left=(i/Math.max(1,series.length-1))*100;return '<span style="left:'+left+'%">'+series[i].date.slice(0,7)+'</span>'}).join('');
   }
+  if(Number.isInteger(hoverIndex)&&series[hoverIndex]){
+    const point=series[hoverIndex],xx=x(hoverIndex),yy=y(point.price);
+    c.save();
+    c.setLineDash([4,4]);c.strokeStyle='#0c6257';c.lineWidth=1;
+    c.beginPath();c.moveTo(p.l,yy);c.lineTo(W-p.r,yy);c.stroke();
+    c.beginPath();c.moveTo(xx,p.t);c.lineTo(xx,H-p.b);c.stroke();
+    c.setLineDash([]);
+    c.fillStyle='#0c6257';c.beginPath();c.arc(xx,yy,4,0,Math.PI*2);c.fill();
+    const priceText=fmt(point.price,1);
+    c.font='bold 11px sans-serif';
+    const badgeWidth=Math.max(48,c.measureText(priceText).width+12),badgeY=Math.max(p.t,Math.min(yy-11,H-p.b-22));
+    c.fillStyle='#0c6257';c.fillRect(1,badgeY,badgeWidth,22);
+    c.fillStyle='#fff';c.fillText(priceText,7,badgeY+15);
+    const lines=[point.date,'股價 '+fmt(point.price,1)+' 元'];
+    c.font='12px sans-serif';
+    const boxWidth=Math.max(...lines.map(line=>c.measureText(line).width))+22,boxHeight=48;
+    let boxX=xx+12;if(boxX+boxWidth>W-p.r)boxX=xx-boxWidth-12;
+    let boxY=yy-boxHeight-12;if(boxY<p.t)boxY=yy+12;
+    c.fillStyle='rgba(21,40,38,.94)';c.fillRect(boxX,boxY,boxWidth,boxHeight);
+    c.fillStyle='#fff';c.fillText(lines[0],boxX+11,boxY+18);c.fillText(lines[1],boxX+11,boxY+37);
+    c.restore();
+  }
 }
 function renderEpsHistory(){
   $('eps-history-body').innerHTML=model.epsHistory.map((x,i,all)=>{
@@ -138,7 +161,7 @@ function render(){
   $('reference-eps').textContent=`${fmt(model.referenceEps)} 元`;$('latest-pe').textContent=`${fmt(model.latestPe)} 倍`;
   $('valuation-position').textContent=valuationText(model.latestPe,model.multiples);$('sample-count').textContent=`${model.history.length} 日`;
   $('company-title').textContent=`${model.code} 本益比河流圖`;
-  $('method-copy').textContent=`採用 ${model.history[0].date} 至 ${model.history.at(-1).date} 的有效本益比資料；最低 ${fmt(model.low)} 倍、最高 ${fmt(model.high)} 倍，兩者差距五等分。近四季 EPS 由最新收盤價 ÷ 證交所參考本益比回推。`;
+  $('method-copy').textContent=`採用 ${model.history[0].date} 至 ${model.history.at(-1).date} 的有效本益比資料；最低 ${fmt(model.low)} 倍（${model.lowDate}）、最高 ${fmt(model.high)} 倍（${model.highDate}），兩者差距五等分。特價與瘋狂價直接採期間極值，可能受短期極端行情影響。近四季 EPS 由最新收盤價 ÷ 參考本益比回推。`;
   renderTable();renderEpsHistory();drawChart();
 }
 async function analyze(){
@@ -156,3 +179,16 @@ function showError(message){$('status').textContent=message;$('status').classLis
 $('analyze-button').addEventListener('click',analyze);$('stock-code').addEventListener('keydown',e=>{if(e.key==='Enter')analyze()});
 $('custom-eps').addEventListener('input',()=>{if(model){renderTable();drawChart()}});$('reset-eps').addEventListener('click',()=>{if(model){$('custom-eps').value='';renderTable();drawChart()}});
 addEventListener('resize',()=>{if(model)drawChart()});
+let chartFrame=null;
+$('river-chart').addEventListener('mousemove',event=>{
+  if(!model)return;
+  const canvas=event.currentTarget,rect=canvas.getBoundingClientRect(),count=model.history.filter(x=>x.price).length;
+  const ratio=Math.max(0,Math.min(1,(event.clientX-rect.left-55)/(rect.width-55-18)));
+  const index=Math.round(ratio*Math.max(0,count-1));
+  if(chartFrame)cancelAnimationFrame(chartFrame);
+  chartFrame=requestAnimationFrame(()=>drawChart(index));
+});
+$('river-chart').addEventListener('mouseleave',()=>{
+  if(chartFrame)cancelAnimationFrame(chartFrame);
+  chartFrame=requestAnimationFrame(()=>drawChart());
+});
